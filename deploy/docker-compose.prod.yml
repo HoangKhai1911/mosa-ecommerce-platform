@@ -1,0 +1,66 @@
+# Production stack: Caddy (automatic HTTPS) -> web (Next.js) and api (.NET). SQL Server is external (your own server).
+# Usage:
+#   cp deploy/.env.production.example deploy/.env      # then fill in every value
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env build
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env run --rm migrate    # schema + RLS + seed (owner login)
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d
+services:
+  migrate:
+    build: ../backend
+    profiles: ["tools"]
+    restart: "no"
+    command: ["setup"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: ${OWNER_CONNECTION_STRING}
+      ConnectionStrings__App: ${APP_CONNECTION_STRING}
+      Seed__AdminEmail: ${ADMIN_EMAIL}
+      Seed__AdminPassword: ${ADMIN_PASSWORD}
+  api:
+    build: ../backend
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Only the least-privilege login is given to the running API. The owner login is used by `migrate` only.
+      ConnectionStrings__App: ${APP_CONNECTION_STRING}
+      ConnectionStrings__DefaultConnection: ${APP_CONNECTION_STRING}
+      Jwt__Secret: ${JWT_SECRET}
+      Security__SecretsKey: ${SECRETS_KEY}
+      Cors__Origins__0: https://${WEB_HOST}
+      Cors__Origins__1: https://${WEB_HOST_WWW:-www.invalid}
+      App__Url: https://${WEB_HOST}
+      Payments__PublicApiUrl: https://${API_HOST}
+      Payments__FrontendUrl: https://${WEB_HOST}
+      Proxy__TrustForwardedHeaders: "true"
+      Ai__ApiKey: ${AI_API_KEY:-}
+      AllowedHosts: ${API_HOST}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /api/health/live HTTP/1.0\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q 200'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    expose: ["8080"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+  web:
+    build:
+      context: ../frontend
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_HOST}/api
+    restart: unless-stopped
+    expose: ["3000"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api, web]
+    environment:
+      WEB_HOST: ${WEB_HOST}
+      API_HOST: ${API_HOST}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:

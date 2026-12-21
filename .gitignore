@@ -1,0 +1,60 @@
+# ===== Secrets and local configuration: NEVER commit =====
+.env
+.env.*
+!.env.example
+!.env.production.example
+**/.env.local
+deploy/.env
+deploy/vps/.env
+deploy/laptop/demo.env
+deploy/laptop/demo.env.*
+!deploy/laptop/demo.env.example
+**/secrets.json
+appsettings.Production.json
+*.pfx
+*.pem
+cloudflared*.json
+
+# ===== Data created while the system runs (uploaded product photos, KYB documents) =====
+# Keep the C# source files in this folder, ignore everything else in it.
+backend/src/Ecom.Api/Storage/*
+!backend/src/Ecom.Api/Storage/*.cs
+
+# ===== Output of the demo scripts and local helpers =====
+deploy/laptop/out/
+deploy/laptop/snapshots/
+deploy/laptop/*.bak-*
+deploy/laptop/diag-web.ps1
+tools/seed/out/
+*.bak
+
+# ===== Working notes that are not part of the project =====
+/HUONG-DAN-PATCH*.md
+/css-head.txt
+/test-fail.txt
+/phase2-flow1.http
+
+# ===== .NET =====
+bin/
+obj/
+.vs/
+*.user
+*.suo
+TestResults/
+*.trx
+coverage/
+*.log
+
+# ===== Node / Next.js =====
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+
+# ===== Editors and OS =====
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

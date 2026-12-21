@@ -1,0 +1,27 @@
+# Caddy asks Let's Encrypt for the certificate by itself and renews it. Requirements: the DNS A records of the domain point
+# at this server and ports 80 and 443 are open.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# The API lives under /api on the same domain (no CORS, no second certificate).
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+
+	header {
+		-Server
+	}
+}
+
+# www.mosa-shop.id.vn -> mosa-shop.id.vn
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}

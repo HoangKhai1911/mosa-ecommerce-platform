@@ -1,0 +1,94 @@
+### Phase 2B walkthrough. Run phase2-flow.http sections 1-2 first (store active, product and stock exist), then fill the @variables below.
+### You need SANDBOX merchant data: VNPay (TmnCode + HashSecret) and/or MoMo (partnerCode, accessKey, secretKey) from their developer portals.
+### For the gateway IPN to reach you locally, run a tunnel and set Payments:PublicApiUrl (appsettings.Development.json) to its https URL.
+
+@host = http://localhost:3001/api
+@slug = demo-shop
+@ownerToken = PASTE_OWNER_ACCESS_TOKEN
+@customerToken = PASTE_CUSTOMER_ACCESS_TOKEN
+@variantM = PASTE_VARIANT_ID
+@orderId = {{checkout.response.body.id}}
+
+### 1. Connect VNPay sandbox (secrets are encrypted at rest and never returned)
+PUT {{host}}/payment-gateways/vnPay
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "merchantCode": "YOUR_TMN_CODE", "secretKey": "YOUR_HASH_SECRET", "isSandbox": true, "isActive": true }
+
+### 1b. Connect MoMo sandbox
+PUT {{host}}/payment-gateways/moMo
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "merchantCode": "YOUR_PARTNER_CODE", "accessKey": "YOUR_ACCESS_KEY", "secretKey": "YOUR_SECRET_KEY", "isSandbox": true, "isActive": true }
+
+### 2. What does the store accept? (public)
+GET {{host}}/store/{{slug}}/payment-methods
+
+### 3. Customer: cart then ONLINE checkout
+PUT {{host}}/cart/items
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "variantId": "{{variantM}}", "quantity": 1 }
+
+###
+# @name checkout
+POST {{host}}/checkout
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "shipName": "Nguyễn Văn A", "shipPhone": "0987654321", "shipAddress": "12 Lê Lợi, Quận 1, TP.HCM", "paymentMethod": "online" }
+
+
+### 4. Start the payment: open redirectUrl in a browser and pay with the sandbox test card/wallet
+# @name pay
+POST {{host}}/my/orders/{{orderId}}/pay
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "provider": "vnPay" }
+
+### 5. After paying: the order becomes "paid" (via the IPN, or the browser return)
+GET {{host}}/my/orders/{{orderId}}
+Authorization: Bearer {{customerToken}}
+
+### 6. Staff: payments, attention list and ledger
+GET {{host}}/payments
+Authorization: Bearer {{ownerToken}}
+
+###
+GET {{host}}/payments?needsAttention=true
+Authorization: Bearer {{ownerToken}}
+
+###
+GET {{host}}/payments/ledger
+Authorization: Bearer {{ownerToken}}
+
+### 7. Refund: needs TWO different staff users (requester cannot approve). Create a second staff member with the invitation flow,
+###    or temporarily use two roles. With a single owner account, step 7b returns 403 on purpose.
+# @name refund
+POST {{host}}/refunds
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "paymentId": "PASTE_PAYMENT_ID", "amountVnd": 50000, "reason": "Khach doi y" }
+
+### 7b. Approve as another staff user (paste that user's token)
+POST {{host}}/refunds/{{refund.response.body.id}}/approve
+Authorization: Bearer PASTE_SECOND_STAFF_TOKEN
+Content-Type: application/json
+
+{ "note": "ok" }
+
+### 7c. Execute: calls the gateway refund API (sandbox refunds may need to be enabled by the gateway)
+POST {{host}}/refunds/{{refund.response.body.id}}/execute
+Authorization: Bearer PASTE_SECOND_STAFF_TOKEN
+
+### 7d. If the result stays "processing" (unknown outcome), check the gateway portal, then
+POST {{host}}/refunds/{{refund.response.body.id}}/resolve
+Authorization: Bearer PASTE_SECOND_STAFF_TOKEN
+Content-Type: application/json
+
+{ "succeeded": true, "note": "Seen in portal" }

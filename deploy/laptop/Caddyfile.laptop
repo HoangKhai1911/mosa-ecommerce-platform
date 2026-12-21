@@ -1,0 +1,20 @@
+# Caddy in front of the laptop demo (same job as deploy/vps/Caddyfile on the server):
+# reverse proxy to the web server, compression, no "Server" header.
+# The Cloudflare Tunnel (cloudflared) connects to this port and Cloudflare serves the public HTTPS,
+# so Caddy listens on plain HTTP and only on this computer (127.0.0.1). The port comes from start-public.ps1 (default 8088).
+{
+	admin off
+	auto_https off
+}
+
+:{$MOSA_CADDY_PORT:8088} {
+	bind 127.0.0.1
+	encode zstd gzip
+
+	# The web server (port 3000) forwards /proxy-api/* to the API (port 3001).
+	reverse_proxy 127.0.0.1:3000
+
+	header {
+		-Server
+	}
+}

@@ -1,0 +1,17 @@
+/* Category blocks on the marketplace front page. Uses the theme variables from globals.css. */
+.cat-block { margin-top: 38px; }
+.cat-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.cat-head h3 { margin: 0; font-size: 1.2rem; font-weight: 800; letter-spacing: -.03em; }
+.cat-head .grow { flex: 1 1 auto; }
+button.cat-more, button.cat-back {
+  background: none; border: 0; box-shadow: none; padding: 0; min-height: 0;
+  color: var(--brand-strong); font: inherit; font-weight: 650; font-size: .88rem; cursor: pointer;
+}
+button.cat-more:hover, button.cat-back:hover { background: none; color: var(--brand); text-decoration: underline; text-underline-offset: 3px; }
+button.cat-back { display: block; margin-bottom: 8px; }
+.market-search select.cat-select { max-width: 190px; }
+@media (max-width: 700px) {
+  .market-search select.cat-select { max-width: none; }
+  .cat-block { margin-top: 28px; }
+  .cat-head h3 { font-size: 1.05rem; }
+}

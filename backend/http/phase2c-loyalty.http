@@ -1,0 +1,114 @@
+### Phase 2C: VIP tiers and loyalty points. Run AFTER phase2-flow.http (needs an active store, a product with stock, a customer).
+### Paste fresh tokens below (login again in phase2-flow.http: 1.2 for the owner, 4.1/customer login for the customer).
+
+@host = http://localhost:3001/api
+@slug = demo-shop
+@ownerToken = PASTE_OWNER_ACCESS_TOKEN
+@customerToken = PASTE_CUSTOMER_ACCESS_TOKEN
+@variantM = PASTE_VARIANT_ID
+
+### 1. Turn the program on: 1 point per 1,000 VND, 1 point = 100 VND, at most 50% of an order payable with points
+PUT {{host}}/loyalty/config
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "isEnabled": true, "earnVndPerPoint": 1000, "pointValueVnd": 100, "maxRedeemPercent": 50 }
+
+### 2.1 Tier Silver from 100,000 VND lifetime spend: 5% off
+# @name silver
+POST {{host}}/loyalty/tiers
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "name": "Silver", "minSpendVnd": 100000, "discountPercent": 5, "freeShipping": false, "pointsMultiplierPercent": 100 }
+
+### 2.2 Tier Gold from 1,000,000 VND: 10% off, free shipping, 1.5x points
+POST {{host}}/loyalty/tiers
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "name": "Gold", "minSpendVnd": 1000000, "discountPercent": 10, "freeShipping": true, "pointsMultiplierPercent": 150 }
+
+### 2.3 List tiers
+GET {{host}}/loyalty/tiers
+Authorization: Bearer {{ownerToken}}
+
+### 3.1 Customer: my loyalty status (no tier, 0 points yet)
+GET {{host}}/my/loyalty
+Authorization: Bearer {{customerToken}}
+
+### 3.2 Customer: add one item and order it (COD). Then use phase2-flow.http 5.x to pack, ship and deliver it
+PUT {{host}}/cart/items
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "variantId": "{{variantM}}", "quantity": 1 }
+
+###
+# @name firstOrder
+POST {{host}}/checkout
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "shipName": "Nguyễn Văn A", "shipPhone": "0987654321", "shipAddress": "12 Lê Lợi, Quận 1, TP.HCM", "paymentMethod": "cod" }
+
+### 3.3 Staff: move that order to packed, shipped, delivered (run the three requests in order)
+POST {{host}}/orders/{{firstOrder.response.body.id}}/transition
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "status": "packed" }
+
+###
+POST {{host}}/orders/{{firstOrder.response.body.id}}/transition
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "status": "shipped" }
+
+###
+POST {{host}}/orders/{{firstOrder.response.body.id}}/transition
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "status": "delivered" }
+
+### 3.4 Customer: points earned (net merchandise / 1,000, shipping excluded) and the tier reached
+GET {{host}}/my/loyalty
+Authorization: Bearer {{customerToken}}
+
+### 4.1 Customer: quote with points. The response shows tierDiscountVnd, pointsToRedeem, maxRedeemablePoints
+POST {{host}}/checkout/quote
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "pointsToRedeem": 1000 }
+
+### 4.2 Customer: order paying with points (ask for no more than maxRedeemablePoints, otherwise 400)
+POST {{host}}/checkout
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "shipName": "Nguyễn Văn A", "shipPhone": "0987654321", "shipAddress": "12 Lê Lợi, Quận 1, TP.HCM", "paymentMethod": "cod", "pointsToRedeem": 100 }
+
+### 5.1 Staff: customers with tier, points and spend
+GET {{host}}/loyalty/customers
+Authorization: Bearer {{ownerToken}}
+
+### 5.2 Staff: manual adjustment (copy accountId from 5.1). A reason is required; the balance never goes below 0
+POST {{host}}/loyalty/customers/PASTE_ACCOUNT_ID/adjust
+Authorization: Bearer {{ownerToken}}
+Content-Type: application/json
+
+{ "points": 50, "note": "Goodwill gift for a late delivery" }
+
+### 6.1 Over-redeem is rejected -> 400
+POST {{host}}/checkout
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "shipName": "Nguyễn Văn A", "shipPhone": "0987654321", "shipAddress": "12 Lê Lợi, Quận 1, TP.HCM", "paymentMethod": "cod", "pointsToRedeem": 99999 }
+
+### 6.2 A customer token must not reach the staff loyalty endpoints -> 403
+GET {{host}}/loyalty/tiers
+Authorization: Bearer {{customerToken}}

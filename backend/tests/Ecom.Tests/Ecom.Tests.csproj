@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+    <PackageReference Include="xunit" Version="2.9.*" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.*" />
+    <ProjectReference Include="..\..\src\Ecom.Domain\Ecom.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Ecom.Infrastructure\Ecom.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Ecom.Api\Ecom.Api.csproj" />
+  </ItemGroup>
+</Project>

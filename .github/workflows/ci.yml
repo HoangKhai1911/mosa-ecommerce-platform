@@ -1,0 +1,43 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Ci_Passw0rd!2026" }
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Ci_Passw0rd!2026 -Q 'SELECT 1'"
+          --health-interval 10s --health-retries 20
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - run: dotnet build Ecom.sln -c Release
+      - name: Create database, schema and RLS
+        run: dotnet run -c Release --project src/Ecom.Api -- setup
+        env:
+          ConnectionStrings__DefaultConnection: "Server=localhost,1433;Database=ecom_ci;User Id=sa;Password=Ci_Passw0rd!2026;TrustServerCertificate=True"
+          ConnectionStrings__App: "Server=localhost,1433;Database=ecom_ci;User Id=app_user;Password=Ci_App_Passw0rd!2026;TrustServerCertificate=True"
+          Jwt__Secret: ci-only-secret-at-least-32-characters-long-xx
+          Seed__AdminEmail: ci@example.com
+          Seed__AdminPassword: "CiAdmin!12345"
+      - run: dotnet test Ecom.sln -c Release --no-build
+        env:
+          ECOM_TEST_APP_CS: "Server=localhost,1433;Database=ecom_ci;User Id=app_user;Password=Ci_App_Passw0rd!2026;TrustServerCertificate=True"
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - run: npx tsc --noEmit
+      - run: npm run build
+        env: { NEXT_PUBLIC_API_URL: http://localhost:3001/api }

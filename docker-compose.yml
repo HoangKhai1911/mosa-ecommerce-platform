@@ -1,0 +1,53 @@
+# DEVELOPMENT ONLY. The passwords below are sample values; production must use real secrets.
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Sa_Passw0rd!2026"
+    ports: ["1433:1433"]
+    volumes: [sqldata:/var/opt/mssql]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+  meilisearch:
+    image: getmeili/meilisearch:v1.8
+    environment:
+      MEILI_MASTER_KEY: dev_master_key_change_me
+    ports: ["7700:7700"]
+    volumes: [meili:/meili_data]
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio_password
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio:/data]
+  api:
+    build: ./backend
+    profiles: ["full"]   # start with: docker compose --profile full up --build
+    depends_on:
+      sqlserver: { condition: service_healthy }
+    # Dev convenience: run the idempotent setup, then start the API.
+    entrypoint: ["sh", "-c", "dotnet Ecom.Api.dll setup && dotnet Ecom.Api.dll"]
+    user: root
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      Cors__Origins__0: http://localhost:3000
+      ConnectionStrings__App: "Server=sqlserver,1433;Database=ecom;User Id=app_user;Password=App_Passw0rd!2026;TrustServerCertificate=True"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ecom;User Id=sa;Password=Sa_Passw0rd!2026;TrustServerCertificate=True"
+      Jwt__Secret: "dev-only-secret-change-me-at-least-32-characters-long"
+      Seed__AdminEmail: admin@example.com
+      Seed__AdminPassword: "ChangeMe!12345"
+    ports: ["3001:8080"]
+volumes:
+  sqldata:
+  meili:
+  minio:

@@ -1,0 +1,10 @@
+# Caddy obtains and renews TLS certificates automatically. DNS for both hosts must point at this server.
+{$API_HOST} {
+	encode gzip
+	reverse_proxy api:8080
+}
+
+{$WEB_HOST} {
+	encode gzip
+	reverse_proxy web:3000
+}

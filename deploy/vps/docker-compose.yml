@@ -1,0 +1,117 @@
+# MOSA on ONE Linux server (VPS): Caddy (automatic HTTPS) -> web (Next.js) + api (.NET) -> SQL Server, all in Docker.
+# One domain serves everything: https://DOMAIN/ is the website, https://DOMAIN/api/... is the API (Caddy routes by path).
+# Do not run compose by hand at first: follow docs/HUONG-DAN-TRIEN-KHAI.md (scripts in this folder do the steps in order).
+name: mosa
+
+x-db-owner: &db-owner
+  ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=${DB_NAME};User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
+  ConnectionStrings__App: "Server=sqlserver,1433;Database=${DB_NAME};User Id=${APP_DB_USER};Password=${APP_DB_PASSWORD};TrustServerCertificate=True"
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Express                 # free edition: up to 10 GB per database, plenty for the thesis demo
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
+      MSSQL_MEMORY_LIMIT_MB: "1536"      # leaves room for the API and the web on a 4 GB server
+    volumes:
+      - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    # No "ports": the database is reachable only from the other containers, never from the internet.
+
+  # One-shot: creates the database and the least-privilege login, the tables, Row-Level Security and the platform admin.
+  # Safe to run again after every update (it never drops anything).
+  setup:
+    build: ../../backend
+    profiles: ["tools"]
+    restart: "no"
+    depends_on:
+      sqlserver: { condition: service_healthy }
+    command: ["setup"]
+    environment:
+      <<: *db-owner
+      ASPNETCORE_ENVIRONMENT: Production
+      Seed__AdminEmail: ${ADMIN_EMAIL}
+      Seed__AdminPassword: ${ADMIN_PASSWORD}
+
+  api:
+    build: ../../backend
+    restart: unless-stopped
+    depends_on:
+      sqlserver: { condition: service_healthy }
+    environment:
+      # The running API only gets the least-privilege login (Row-Level Security applies to it).
+      ConnectionStrings__App: "Server=sqlserver,1433;Database=${DB_NAME};User Id=${APP_DB_USER};Password=${APP_DB_PASSWORD};TrustServerCertificate=True"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=${DB_NAME};User Id=${APP_DB_USER};Password=${APP_DB_PASSWORD};TrustServerCertificate=True"
+      ASPNETCORE_ENVIRONMENT: Production
+      Jwt__Secret: ${JWT_SECRET}
+      Security__SecretsKey: ${SECRETS_KEY}
+      Cors__Origins__0: https://${DOMAIN}
+      Cors__Origins__1: https://www.${DOMAIN}
+      App__Url: https://${DOMAIN}
+      Business__Url: https://${DOMAIN}
+      Payments__PublicApiUrl: https://${DOMAIN}
+      Payments__FrontendUrl: https://${DOMAIN}
+      Proxy__TrustForwardedHeaders: "true"
+      AllowedHosts: ${DOMAIN};www.${DOMAIN}
+      Storage__Path: /data/storage
+      Ai__Provider: ${AI_PROVIDER:-gemini}
+      Ai__ApiKey: ${AI_API_KEY:-}
+      Ai__GeminiModel: ${GEMINI_MODEL:-gemini-3.5-flash}
+      Ai__GeminiFallbackModel: ${GEMINI_FALLBACK_MODEL:-gemini-3.1-flash-lite}
+      Mail__Host: ${MAIL_HOST:-}
+      Mail__Port: ${MAIL_PORT:-587}
+      Mail__User: ${MAIL_USER:-}
+      Mail__Password: ${MAIL_PASSWORD:-}
+      Mail__From: ${MAIL_FROM:-}
+    volumes:
+      - storage:/data/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /api/health/live HTTP/1.0\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q 200'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    expose: ["8080"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+
+  web:
+    build:
+      context: ../../frontend
+      args:
+        NEXT_PUBLIC_API_URL: /api        # the browser calls the same domain; Caddy sends /api/* to the API
+    restart: unless-stopped
+    depends_on: [api]
+    expose: ["3000"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api, web]
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data           # the HTTPS certificates: keep this volume, Let's Encrypt limits how often it issues new ones
+      - caddy_config:/config
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+volumes:
+  sqldata:
+  storage:
+  caddy_data:
+  caddy_config:

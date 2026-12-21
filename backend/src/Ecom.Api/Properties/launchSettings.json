@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "Ecom.Api": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:3001",
+      "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Development" }
+    }
+  }
+}
