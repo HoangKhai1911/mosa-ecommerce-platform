@@ -229,6 +229,6 @@ Write-Host ''
 Write-Host 'MOSA is running.' -ForegroundColor Green
 Write-Host ('  Open: ' + $webUrl)
 foreach ($u in $lanUrls) { Write-Host ('  Phone on the same Wi-Fi: ' + $u) }
-Write-Host '  Emails: shown in the API window unless MAIL_HOST is set (see demo.env).'
+Write-Host '  Emails: set MAIL_HOST in demo.env (for example smtp4dev, inbox at http://localhost:5000). With MAIL_HOST empty no e-mail is sent.'
 Write-Host '  Stop:  .\deploy\laptop\stop-demo.ps1'
 if (-not $NoBrowser) { if ($PublicUrl -ne '') { Start-Process $localUrl } else { Start-Process $webUrl } }

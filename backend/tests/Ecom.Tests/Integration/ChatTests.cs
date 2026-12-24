@@ -489,4 +489,70 @@ public sealed class ChatTests : IAsyncLifetime
         Assert.Equal(new[] { first.ConversationId, second.ConversationId }, all.Select(c => c.ConversationId).ToArray());   // oldest first
         Assert.Equal(new[] { ConversationStatus.Closed, ConversationStatus.NeedsHuman }, all.Select(c => c.Status).ToArray());
     }
+
+    [IntegrationFact]
+    public async Task A_chat_of_an_account_cannot_be_read_or_continued_after_signing_out_or_by_another_account()
+    {
+        var s = Service();
+        var user = await NewCustomerAsync();
+        var stranger = await NewCustomerAsync();
+
+        // The customer chats while signed in. The secret handed out with the first reply stays in the browser after sign-out.
+        _llm.Say("Đơn gần nhất của bạn là OD-1, tổng 150.000đ.");
+        var mine = await SignedInSend(s, user, "Cho mình xem đơn hàng gần đây");
+        Assert.False(string.IsNullOrEmpty(mine.Secret));
+
+        // Signed out: a guest holding the id and the secret gets nothing, and the model is never given that history.
+        var calls = _llm.Requests.Count;
+        var asGuest = await Assert.ThrowsAsync<AppException>(() => GuestSend(s, "Đơn hàng của tôi đâu?", mine.ConversationId, mine.Secret));
+        Assert.Equal(404, asGuest.Status);
+        Assert.Equal(calls, _llm.Requests.Count);
+        var readAsGuest = await Assert.ThrowsAsync<AppException>(() => s.GetThreadAsync(_slug, null, null, false, mine.ConversationId, mine.Secret, default));
+        Assert.Equal(404, readAsGuest.Status);
+
+        // Another account cannot open it either, with or without the secret.
+        var asStranger = await Assert.ThrowsAsync<AppException>(() => SignedInSend(s, stranger, "xin chào", mine.ConversationId));
+        Assert.Equal(404, asStranger.Status);
+        var readAsStranger = await Assert.ThrowsAsync<AppException>(() => s.GetThreadAsync(_slug, stranger, _tenant, true, mine.ConversationId, mine.Secret, default));
+        Assert.Equal(404, readAsStranger.Status);
+
+        // The owner still can, without any secret (also from another device).
+        _llm.Say("Vẫn ở đây.");
+        var again = await SignedInSend(s, user, "cảm ơn", mine.ConversationId);
+        Assert.Equal("Vẫn ở đây.", again.Reply);
+        var thread = await s.GetThreadAsync(_slug, user, _tenant, true, mine.ConversationId, null, default);
+        Assert.Equal(4, thread.Messages.Count);   // 2 customer + 2 assistant
+    }
+
+    [IntegrationFact]
+    public async Task What_a_guest_typed_does_not_follow_the_shopper_into_the_account_after_signing_in()
+    {
+        var s = Service();
+        var user = await NewCustomerAsync();
+
+        _llm.Say("Chào bạn!");
+        var guest = await GuestSend(s, "Mình là khách, hỏi về áo sơ mi");
+        Assert.False(string.IsNullOrEmpty(guest.Secret));
+
+        // The shopper signs in and a browser that still offers the guest conversation is refused: nothing is continued, nothing reaches the model.
+        var calls = _llm.Requests.Count;
+        var refused = await Assert.ThrowsAsync<AppException>(() => SignedInSend(s, user, "Cho mình xem đơn hàng", guest.ConversationId));
+        Assert.Equal(404, refused.Status);
+        Assert.Equal(calls, _llm.Requests.Count);
+        var readRefused = await Assert.ThrowsAsync<AppException>(() => s.GetThreadAsync(_slug, user, _tenant, true, guest.ConversationId, guest.Secret, default));
+        Assert.Equal(404, readRefused.Status);
+
+        // The account starts its own conversation, which holds nothing of the guest's one.
+        _llm.Say("Đây là các đơn của bạn.");
+        var mine = await SignedInSend(s, user, "Cho mình xem đơn hàng");
+        Assert.NotEqual(guest.ConversationId, mine.ConversationId);
+        var history = string.Concat(_llm.Requests.Last().Messages.SelectMany(m => m.Blocks.OfType<TextBlock>()).Select(b => b.Text));
+        Assert.DoesNotContain("áo sơ mi", history);
+        Assert.Equal(mine.ConversationId, (await s.GetLatestThreadAsync(_slug, user, _tenant, true, default)).Thread!.ConversationId);
+
+        // Signed out again, the guest conversation is still theirs.
+        _llm.Say("Vẫn ở đây.");
+        var back = await GuestSend(s, "tiếp nhé", guest.ConversationId, guest.Secret);
+        Assert.Equal("Vẫn ở đây.", back.Reply);
+    }
 }

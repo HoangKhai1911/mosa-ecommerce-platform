@@ -6,6 +6,8 @@ MOSA là nền tảng SaaS đa cửa hàng (multi-tenant) cho các shop bán hà
 
 English version of this guide: [README.md](README.md)
 
+Hướng dẫn chi tiết từng bước để dựng lại và chạy toàn bộ demo từ mã nguồn này: [docs/HUONG-DAN-CHAY-LAI-DEMO.md](docs/HUONG-DAN-CHAY-LAI-DEMO.md). Tài liệu đó bắt đầu từ một máy Windows chưa cài gì (cài công cụ bằng winget, cài SQL Server Express), có phần "Khởi động nhanh" ở đầu, kết quả đúng của từng bước và bảng xử lý sự cố. Phần dưới đây là bản tóm tắt.
+
 ## Thành phần của dự án
 
 | Phần | Công nghệ | Vị trí |
@@ -35,12 +37,24 @@ docker-compose.yml   Chỉ để phát triển: SQL Server và API trong contain
 | --- | --- | --- |
 | Git | bản mới | lấy mã nguồn |
 | .NET SDK | 8.x | back end và test |
-| Node.js và npm | Node 20 | ứng dụng web |
+| Node.js và npm | Node 22 (khuyến nghị) | ứng dụng web. Node 20 vẫn chạy được nhưng đã hết hỗ trợ từ 30/04/2026; các bản 24 và 26 chưa được kiểm tra với dự án |
 | SQL Server | 2022 hoặc Express, **bật xác thực hỗn hợp (SQL và Windows)** | cơ sở dữ liệu; API chạy bằng một SQL login ít quyền |
 | Windows PowerShell | 5.1 trở lên | chỉ cho các script một-laptop trong `deploy/laptop/` |
 | Docker và Compose | bản mới | chỉ cho triển khai lên máy chủ |
 | API key của Google AI Studio (Gemini) hoặc Anthropic | tùy chọn | trợ lý AI; không có key thì trợ lý trả lời bằng thông báo dự phòng và chuyển cuộc chat cho nhân viên |
-| Tài khoản SMTP hoặc smtp4dev | tùy chọn | e-mail (link đăng ký, đặt lại mật khẩu); không có thì API chỉ ghi nội dung thư vào log |
+| Tài khoản SMTP hoặc smtp4dev | cần để đăng ký cửa hàng | e-mail (link đăng ký cửa hàng, xác minh khách hàng, đặt lại mật khẩu). Script laptop chạy API ở chế độ Production và không in nội dung thư ra log, nên không có máy chủ thư thì không ai nhận được các link này (xem mục 2.6) |
+
+Trên Windows 10/11, cài nhanh các công cụ bằng winget (SQL Server cần thêm bước bật xác thực hỗn hợp ở mục 2.2):
+
+```powershell
+winget install --id Git.Git -e
+winget install --id Microsoft.DotNet.SDK.8 -e
+winget install --id OpenJS.NodeJS.22 -e
+winget install --id Microsoft.SQLServer.2022.Express -e
+winget install --id Rnwood.Smtp4dev -e
+```
+
+Cài xong, đóng và mở lại PowerShell để nhận biến PATH. Đừng cài Node.js bằng gói `OpenJS.NodeJS.LTS`: tại thời điểm viết (12/2026) gói đó cài Node.js 26, bản chưa được kiểm tra với dự án. Máy không có `winget` thì tải từng công cụ từ trang chủ của nó (liên kết ở mục 2.2 của [hướng dẫn chi tiết](docs/HUONG-DAN-CHAY-LAI-DEMO.md)).
 
 ## 2. Chạy nhanh trên một laptop Windows (cách nên dùng để thử hệ thống)
 
@@ -53,13 +67,24 @@ git clone https://github.com/hoangkhai1911/mosa-ecommerce-platform.git
 cd mosa-ecommerce-platform
 ```
 
+Nên đặt mã nguồn ở đường dẫn ngắn, không có dấu cách và chữ có dấu, ví dụ `C:\mosa` (chạy `mkdir C:\mosa` và `cd C:\mosa` trước lệnh `git clone`). Không cài Git thì mở trang GitHub của dự án, bấm **Code**, chọn **Download ZIP**, giải nén (thư mục có tên `mosa-ecommerce-platform-main`) rồi mở PowerShell trong thư mục đó.
+
 ### 2.2 Chuẩn bị SQL Server
 
-1. Bật **SQL Server and Windows Authentication mode** (SQL Server Management Studio: chuột phải server > Properties > Security) rồi khởi động lại dịch vụ SQL Server. API dùng một SQL login do quy trình setup tạo ra.
-2. Chọn tên cơ sở dữ liệu, ví dụ `EcomDev`. Setup tự tạo cơ sở dữ liệu nếu chưa có. Nếu tự tạo thì nó phải trống: quy trình setup từ chối chạy trên cơ sở dữ liệu đã có bảng của ứng dụng khác.
+1. Cài SQL Server nếu máy chưa có. Bản miễn phí SQL Server 2022 Express cài được bằng lệnh winget ở mục 1, hoặc bằng bộ cài của Microsoft (https://www.microsoft.com/download/details.aspx?id=104781, chọn **Basic**).
+2. Bật **SQL Server and Windows Authentication mode** rồi khởi động lại dịch vụ SQL Server, vì API dùng một SQL login do quy trình setup tạo ra. Cách nhanh, không cần SSMS: mở PowerShell bằng quyền Administrator và chạy hai lệnh sau (đổi `.\SQLEXPRESS` và tên dịch vụ nếu instance của bạn khác):
 
    ```powershell
-   sqlcmd -S .\SQLEXPRESS -E -Q "CREATE DATABASE EcomDev"     # tùy chọn
+   sqlcmd -S .\SQLEXPRESS -E -C -Q "EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2;"
+   Restart-Service 'MSSQL$SQLEXPRESS' -Force
+   ```
+
+   Hoặc dùng SQL Server Management Studio: chuột phải server > Properties > Security, chọn chế độ hỗn hợp, rồi khởi động lại dịch vụ.
+
+3. Chọn tên cơ sở dữ liệu, ví dụ `EcomDev`. Setup tự tạo cơ sở dữ liệu nếu chưa có. Nếu tự tạo thì nó phải trống: quy trình setup từ chối chạy trên cơ sở dữ liệu đã có bảng của ứng dụng khác.
+
+   ```powershell
+   sqlcmd -S .\SQLEXPRESS -E -C -Q "CREATE DATABASE EcomDev"     # tùy chọn
    ```
 
 ### 2.3 Tạo tệp cấu hình
@@ -82,6 +107,8 @@ notepad deploy\laptop\demo.env
 | `AI_PROVIDER`, `AI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | tùy chọn; key lấy từ Google AI Studio |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SSL`, `MAIL_FROM`, `MAIL_USER`, `MAIL_PASSWORD` | tùy chọn; xem mục 2.6 |
 
+Tệp mẫu đã có sẵn giá trị tạm cho các khóa bắt buộc để script chạy được ngay, nhưng đó là giá trị công khai trên GitHub. Hãy thay `APP_DB_PASSWORD`, `JWT_SECRET`, `SECRETS_KEY` và `ADMIN_PASSWORD` bằng giá trị của riêng bạn. Muốn chủ cửa hàng đăng ký được cửa hàng mới, đặt thêm `MAIL_HOST=localhost` và chạy smtp4dev (mục 2.6).
+
 Tạo hai giá trị bí mật:
 
 ```powershell
@@ -102,6 +129,8 @@ Lần đầu mất vài phút: script publish API, chạy `npm ci` và `npm run 
 
 Những lần sau chỉ cần `.\deploy\laptop\start-demo.ps1` và dừng bằng `.\deploy\laptop\stop-demo.ps1`. Chỉ dùng lại `-Build` khi bạn đổi mã nguồn, và `-Setup` khi đổi script cơ sở dữ liệu (chạy lại an toàn).
 
+Lần đầu mất khoảng 10 đến 20 phút. Nếu script dừng với một dòng `ERROR:` màu đỏ, thông báo đó nói rõ lý do; tra nó ở mục 6 bên dưới hoặc mục 11 của [hướng dẫn chi tiết](docs/HUONG-DAN-CHAY-LAI-DEMO.md). Muốn lấy bản mã nguồn mới: chạy `git pull`, rồi `.\deploy\laptop\stop-demo.ps1` và `.\deploy\laptop\start-demo.ps1 -Build -Setup`.
+
 Cổng: web 3000 và API 3001, cả hai chỉ trên máy này. Trình duyệt chỉ nói chuyện với cổng 3000; máy chủ web chuyển `/proxy-api/*` sang API. Thêm `-Lan` để điện thoại cùng Wi-Fi truy cập cổng web.
 
 ### 2.5 Các bước đầu tiên trong ứng dụng
@@ -117,12 +146,14 @@ Gợi ý chạy thử: đăng ký một cửa hàng, thêm vài sản phẩm và
 
 ### 2.6 Đọc e-mail khi chưa có tài khoản thư thật
 
-Khi `MAIL_HOST` để trống, API chỉ ghi e-mail vào log (cửa sổ API). Để có hộp thư đúng nghĩa, cài smtp4dev và đặt bốn giá trị trong `demo.env`:
+Khi `MAIL_HOST` để trống, không thể đọc e-mail ở bất kỳ đâu: `start-demo.ps1` chạy API ở chế độ Production, API chỉ ghi một cảnh báo "thư chưa được gửi" và không bao giờ in link ra. Khi đó chủ cửa hàng không thể hoàn tất đăng ký. Hãy cài smtp4dev (hộp thư thử nghiệm chạy trên máy) và đặt bốn giá trị trong `demo.env`:
 
 ```powershell
-dotnet tool install -g Rnwood.Smtp4dev
-smtp4dev --smtpport=2525        # hộp thư tại http://localhost:5000
+winget install --id Rnwood.Smtp4dev -e     # Windows 10/11; sau đó mở cửa sổ PowerShell mới
+smtp4dev --smtpport=2525                   # hộp thư tại http://localhost:5000 (nếu báo không tìm thấy lệnh, thử Rnwood.Smtp4dev --smtpport=2525)
 ```
+
+Cách `dotnet tool install -g Rnwood.Smtp4dev` đòi hỏi .NET 10 SDK, trong khi bản thân MOSA không cần. Nếu có Docker, có thể chạy `docker run --rm -it -p 5000:80 -p 2525:25 rnwood/smtp4dev`. Hãy để smtp4dev chạy trong suốt lúc dùng demo.
 
 ```
 MAIL_HOST=localhost
@@ -248,6 +279,7 @@ Hằng đêm: `scripts/backup.sql` (sửa tên cơ sở dữ liệu và thư m�
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ERD.md](docs/ERD.md), [docs/ERD-phase2.md](docs/ERD-phase2.md), [docs/USECASE.md](docs/USECASE.md) | ghi chú thiết kế, mô tả thực thể – quan hệ và use case viết trong quá trình phát triển |
 | [docs/API.md](docs/API.md) | mọi endpoint |
 | [docs/SECURITY.md](docs/SECURITY.md), [docs/BACKLOG.md](docs/BACKLOG.md) | danh sách kiểm tra bảo mật trước khi ra mắt; các thiếu sót đã biết và hạng mục ngoài phạm vi |
+| [docs/HUONG-DAN-CHAY-LAI-DEMO.md](docs/HUONG-DAN-CHAY-LAI-DEMO.md) | hướng dẫn từng bước dựng lại và chạy toàn bộ demo, có bước kiểm tra và xử lý sự cố |
 | [docs/DEMO.md](docs/DEMO.md) | kịch bản demo theo từng vai trò |
 | [docs/DEVELOPMENT-NOTES.md](docs/DEVELOPMENT-NOTES.md) | README gốc thời phát triển (lịch sử các giai đoạn) |
 
@@ -266,13 +298,18 @@ Luận văn là mô tả chính thức của thiết kế cuối cùng; nếu gh
 | Đăng nhập báo `Invalid email or password` | Cùng một thông báo cho sai mật khẩu, e-mail không tồn tại và tài khoản sai loại so với trang (khách mua hàng, nhân viên cửa hàng, chủ cửa hàng và quản trị nền tảng dùng trang hoặc tab đăng nhập riêng). Mật khẩu cần 12–128 ký tự. Link đặt lại mật khẩu chỉ dùng được một lần. |
 | Quá nhiều yêu cầu (429) | Giới hạn theo IP mỗi phút: 10 lần đăng nhập, 5 lần đăng ký, 10 yêu cầu đặt lại mật khẩu, 30 tin nhắn chat. Chờ một phút. |
 | Trợ lý báo không khả dụng | Chạy `.\deploy\laptop\test-ai.ps1` để xem trạng thái từng mô hình; kiểm tra `AI_API_KEY`. Không có key thì trợ lý trả lời bằng thông báo dự phòng và chuyển cho nhân viên. Mạng chậm có thể cần `AI_TIMEOUT_SECONDS=20`. |
-| Không nhận được e-mail | `MAIL_HOST` trống hoặc sai nên thư chỉ xuất hiện trong cửa sổ API và `deploy\laptop\out\api.log`; xem mục 2.6. |
+| Không nhận được e-mail | `MAIL_HOST` trống hoặc sai. Ở chế độ Production (script laptop), `MAIL_HOST` trống nghĩa là thư bị bỏ và chỉ có một dòng cảnh báo trong log, nên link đăng ký bị mất. Hãy chạy smtp4dev, đặt bốn giá trị `MAIL_*` (xem mục 2.6), khởi động lại demo rồi yêu cầu gửi lại link. |
+| `'winget' is not recognized` | Máy chưa có App Installer: cập nhật nó trong Microsoft Store, hoặc tải công cụ từ trang chủ của từng công cụ. |
+| `running scripts is disabled on this system` | Chạy `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` trong cùng cửa sổ rồi chạy lại script. |
+| `sqlcmd` báo chuỗi chứng chỉ không được tin cậy | Thêm `-C` vào lệnh `sqlcmd` (như các lệnh trong tài liệu này). |
+
+Bảng xử lý sự cố đầy đủ hơn nằm ở mục 11 của [hướng dẫn chi tiết](docs/HUONG-DAN-CHAY-LAI-DEMO.md).
 
 ## 7. Lưu ý bảo mật
 
 - Không bao giờ commit `deploy/laptop/demo.env`, `deploy/.env`, `deploy/vps/.env`, `.env.local`, user-secrets, API key hay token đường hầm. `.gitignore` của repository đã loại chúng; hãy chạy `git status` trước mỗi lần commit.
 - Ảnh sản phẩm và tài liệu doanh nghiệp tải lên được lưu trong `backend/src/Ecom.Api/Storage/` khi hệ thống chạy và bị git bỏ qua.
-- Các khóa mẫu trong `appsettings.Development.json` và `docker-compose.yml` là công khai và chỉ dành cho phát triển. API từ chối khởi động ở chế độ Production nếu còn dùng chúng.
+- Các khóa mẫu trong `appsettings.Development.json` và `docker-compose.yml` là công khai và chỉ dành cho phát triển. Ở chế độ Production, API từ chối khởi động khi `Jwt:Secret` vẫn là giá trị phát triển bắt đầu bằng `dev-only`; hãy tự tạo `JWT_SECRET` và `SECRETS_KEY` (xem mục 2.3).
 - Các script đường hầm công khai chỉ dùng để trình diễn ngắn với dữ liệu demo.
 - Các hạn chế đã biết (token trong local storage, chưa có Content-Security-Policy, bộ đếm giới hạn trong bộ nhớ, chưa có penetration test, cảnh báo bảo mật của Next.js 14) được liệt kê ở mục 6.3 của luận văn và trong `docs/BACKLOG.md`.
 

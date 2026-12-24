@@ -6,6 +6,8 @@ This repository is the source code of the graduation thesis of **Đỗ Nguyên H
 
 Vietnamese version of this guide: [README.vi.md](README.vi.md)
 
+A longer step-by-step guide to rebuild and run the whole demo from this source code (Vietnamese): [docs/HUONG-DAN-CHAY-LAI-DEMO.md](docs/HUONG-DAN-CHAY-LAI-DEMO.md). It starts from a Windows PC with nothing installed (tool installation with winget, SQL Server Express setup), opens with a "Quick start" section, shows the expected result of every step and has a full troubleshooting table. The text below is a summary.
+
 ## What is inside
 
 | Part | Technology | Where |
@@ -35,12 +37,24 @@ docker-compose.yml   Development only: SQL Server and the API in containers with
 | --- | --- | --- |
 | Git | any recent | getting the code |
 | .NET SDK | 8.x | back end and tests |
-| Node.js and npm | Node 20 | web application |
+| Node.js and npm | Node 22 (recommended) | web application. Node 20 still works but reached end of life on 30 April 2026; Node 24 and 26 have not been tested with this project |
 | SQL Server | 2022 or Express, **mixed-mode (SQL and Windows) authentication** | database; the API runs as a least-privilege SQL login |
 | Windows PowerShell | 5.1 or newer | only for the one-laptop scripts in `deploy/laptop/` |
 | Docker with Compose | recent | only for server deployment |
 | API key of Google AI Studio (Gemini) or Anthropic | optional | AI assistant; without a key it answers with its fall-back message and hands the chat to staff |
-| SMTP account or smtp4dev | optional | e-mails (sign-up links, password resets); without it the API only writes the messages to its log |
+| SMTP account or smtp4dev | needed to register a store | e-mails (store sign-up link, shopper verification, password resets). The laptop script runs the API in Production mode, which never prints e-mails, so without a mail server nobody receives these links (see 2.6) |
+
+On Windows 10/11 you can install the tools quickly with winget (SQL Server also needs the mixed-mode step in 2.2):
+
+```powershell
+winget install --id Git.Git -e
+winget install --id Microsoft.DotNet.SDK.8 -e
+winget install --id OpenJS.NodeJS.22 -e
+winget install --id Microsoft.SQLServer.2022.Express -e
+winget install --id Rnwood.Smtp4dev -e
+```
+
+Close and reopen PowerShell afterwards so that PATH is refreshed. Do not install Node.js with the `OpenJS.NodeJS.LTS` package: at the time of writing (December 2026) it installs Node.js 26, which has not been tested with this project. Without `winget`, download each tool from its own website (links in section 2.2 of the [detailed guide](docs/HUONG-DAN-CHAY-LAI-DEMO.md), in Vietnamese).
 
 ## 2. Quick start on one Windows laptop (recommended for trying the system)
 
@@ -53,13 +67,24 @@ git clone https://github.com/hoangkhai1911/mosa-ecommerce-platform.git
 cd mosa-ecommerce-platform
 ```
 
+Put the code in a short path without spaces or accented letters, for example `C:\mosa` (run `mkdir C:\mosa` and `cd C:\mosa` before `git clone`). Without Git, open the project page on GitHub, click **Code**, choose **Download ZIP**, extract it (the folder is called `mosa-ecommerce-platform-main`) and open PowerShell inside that folder.
+
 ### 2.2 Prepare SQL Server
 
-1. Enable **SQL Server and Windows Authentication mode** (SQL Server Management Studio: server Properties > Security) and restart the SQL Server service. The API uses a SQL login that the set-up routine creates for it.
-2. Choose a database name, for example `EcomDev`. Set-up creates the database if it does not exist. If you create it yourself it must be empty: the set-up routine refuses to touch a database that already holds other tables.
+1. Install SQL Server if the machine does not have it. The free SQL Server 2022 Express can be installed with the winget command in section 1, or with Microsoft's installer (https://www.microsoft.com/download/details.aspx?id=104781, choose **Basic**).
+2. Enable **SQL Server and Windows Authentication mode** and restart the SQL Server service; the API uses a SQL login that the set-up routine creates for it. Quick way without SSMS: open PowerShell as Administrator and run these two commands (change `.\SQLEXPRESS` and the service name if your instance differs):
 
    ```powershell
-   sqlcmd -S .\SQLEXPRESS -E -Q "CREATE DATABASE EcomDev"     # optional
+   sqlcmd -S .\SQLEXPRESS -E -C -Q "EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2;"
+   Restart-Service 'MSSQL$SQLEXPRESS' -Force
+   ```
+
+   Or use SQL Server Management Studio: server Properties > Security, choose mixed mode, then restart the service.
+
+3. Choose a database name, for example `EcomDev`. Set-up creates the database if it does not exist. If you create it yourself it must be empty: the set-up routine refuses to touch a database that already holds other tables.
+
+   ```powershell
+   sqlcmd -S .\SQLEXPRESS -E -C -Q "CREATE DATABASE EcomDev"     # optional
    ```
 
 ### 2.3 Create your configuration file
@@ -82,6 +107,8 @@ notepad deploy\laptop\demo.env
 | `AI_PROVIDER`, `AI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | optional; the key comes from Google AI Studio |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SSL`, `MAIL_FROM`, `MAIL_USER`, `MAIL_PASSWORD` | optional; see 2.6 |
 
+The example file already contains temporary values for the required keys so that the script can run at once, but those values are public on GitHub. Replace `APP_DB_PASSWORD`, `JWT_SECRET`, `SECRETS_KEY` and `ADMIN_PASSWORD` with your own. To let a store owner register a new store, also set `MAIL_HOST=localhost` and run smtp4dev (section 2.6).
+
 Generate the two secrets:
 
 ```powershell
@@ -102,6 +129,8 @@ The first run takes several minutes: it publishes the API, runs `npm ci` and `np
 
 Next time, start with `.\deploy\laptop\start-demo.ps1` and stop with `.\deploy\laptop\stop-demo.ps1`. Use `-Build` again only after you change the code, and `-Setup` again after you change the database scripts (it is safe to repeat).
 
+The first run takes about 10 to 20 minutes. If the script stops with a red `ERROR:` line, the message states the reason; look it up in section 6 below or in section 11 of the [detailed guide](docs/HUONG-DAN-CHAY-LAI-DEMO.md). To get a newer version of the code, run `git pull`, then `.\deploy\laptop\stop-demo.ps1` and `.\deploy\laptop\start-demo.ps1 -Build -Setup`.
+
 Ports: web 3000 and API 3001, both on this computer only. The browser talks to port 3000 only; the web server forwards `/proxy-api/*` to the API. Add `-Lan` to open the web port to a phone on the same Wi-Fi.
 
 ### 2.5 First steps in the application
@@ -117,12 +146,14 @@ Suggested walk-through: register a store, add a few products and stock, open the
 
 ### 2.6 Reading e-mails without a real mail account
 
-With `MAIL_HOST` empty the API only writes e-mails to its log (the API window). For a proper inbox install smtp4dev and set four values in `demo.env`:
+With `MAIL_HOST` empty no e-mail can be read anywhere: `start-demo.ps1` runs the API in Production mode, where the API only logs a warning that the message was not sent and never prints the link. A store owner then cannot finish the sign-up. Install smtp4dev (a local test inbox) and set four values in `demo.env`:
 
 ```powershell
-dotnet tool install -g Rnwood.Smtp4dev
-smtp4dev --smtpport=2525        # inbox at http://localhost:5000
+winget install --id Rnwood.Smtp4dev -e     # Windows 10/11; then open a new PowerShell window
+smtp4dev --smtpport=2525                   # inbox at http://localhost:5000 (if the command is not found, try Rnwood.Smtp4dev --smtpport=2525)
 ```
+
+The `dotnet tool install -g Rnwood.Smtp4dev` route needs the .NET 10 SDK, which MOSA itself does not need. With Docker you can run `docker run --rm -it -p 5000:80 -p 2525:25 rnwood/smtp4dev` instead. Keep smtp4dev running while you use the demo.
 
 ```
 MAIL_HOST=localhost
@@ -248,6 +279,7 @@ Nightly: `scripts/backup.sql` (edit the database name and the backup folder firs
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ERD.md](docs/ERD.md), [docs/ERD-phase2.md](docs/ERD-phase2.md), [docs/USECASE.md](docs/USECASE.md) | design notes, entity-relationship and use-case descriptions written during development |
 | [docs/API.md](docs/API.md) | every endpoint |
 | [docs/SECURITY.md](docs/SECURITY.md), [docs/BACKLOG.md](docs/BACKLOG.md) | pre-launch security checklist; known gaps and out-of-scope items |
+| [docs/HUONG-DAN-CHAY-LAI-DEMO.md](docs/HUONG-DAN-CHAY-LAI-DEMO.md) | step-by-step guide (Vietnamese) to rebuild and run the whole demo, with checks and troubleshooting |
 | [docs/DEMO.md](docs/DEMO.md) | demo script per role |
 | [docs/DEVELOPMENT-NOTES.md](docs/DEVELOPMENT-NOTES.md) | the original development README (history of the phases) |
 
@@ -266,13 +298,18 @@ The thesis is the authoritative description of the final design; where a develop
 | Sign-in says `Invalid email or password` | The same message is shown for a wrong password, an unknown e-mail, and an account of the wrong kind for that page (shoppers, store staff, store owners and the platform administrator each use their own sign-in page or tab). Passwords need 12–128 characters. A used reset link cannot be used twice. |
 | Too many requests (429) | Per-IP limits per minute: 10 sign-ins, 5 registrations, 10 reset requests, 30 chat messages. Wait a minute. |
 | The assistant says it is unavailable | Run `.\deploy\laptop\test-ai.ps1` to see the status of each model; check `AI_API_KEY`. Without a key the assistant answers with a fall-back message and hands over to staff. Slow networks may need `AI_TIMEOUT_SECONDS=20`. |
-| No e-mail arrives | `MAIL_HOST` is empty or wrong, so the messages only appear in the API window and `deploy\laptop\out\api.log`; see 2.6. |
+| No e-mail arrives | `MAIL_HOST` is empty or wrong. In Production mode (the laptop script) an empty `MAIL_HOST` means the message is dropped and only a warning is logged, so the sign-up link is lost. Start smtp4dev, set the four `MAIL_*` values (see 2.6), restart the demo and request the link again. |
+| `'winget' is not recognized` | The App Installer is missing: update it in the Microsoft Store, or download each tool from its own website. |
+| `running scripts is disabled on this system` | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in the same window, then run the script again. |
+| `sqlcmd` says the certificate chain is not trusted | Add `-C` to the `sqlcmd` command (as in the commands of this document). |
+
+A fuller troubleshooting table is in section 11 of the [detailed guide](docs/HUONG-DAN-CHAY-LAI-DEMO.md) (Vietnamese).
 
 ## 7. Security notes
 
 - Never commit `deploy/laptop/demo.env`, `deploy/.env`, `deploy/vps/.env`, `.env.local`, user-secrets, API keys or tunnel tokens. The repository's `.gitignore` excludes them; run `git status` before every commit.
 - Uploaded product photos and business documents are stored under `backend/src/Ecom.Api/Storage/` while the system runs and are ignored by git.
-- The sample secrets in `appsettings.Development.json` and `docker-compose.yml` are public and for development only. The API refuses to start in Production with them.
+- The sample secrets in `appsettings.Development.json` and `docker-compose.yml` are public and for development only. In Production the API refuses to start while `Jwt:Secret` still has the `dev-only` development value; generate your own `JWT_SECRET` and `SECRETS_KEY` (see 2.3).
 - The public-tunnel scripts are for a short demonstration with demo data only.
 - Known limitations (tokens in local storage, no Content-Security-Policy, in-memory rate-limit counters, no penetration test, Next.js 14 advisories) are listed in the thesis, section 6.3, and in `docs/BACKLOG.md`.
 

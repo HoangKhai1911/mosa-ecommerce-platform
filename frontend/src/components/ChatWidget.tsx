@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api, getTokens, pub, type Scope } from "@/lib/api";
+import { ApiError, api, getTokens, pub, type Scope } from "@/lib/api";
 import { splitChatCards } from "@/lib/chatCards";
+import { chatIdentity, GUEST } from "@/lib/chatIdentity";
 import { dt, vnd } from "@/lib/format";
 import type { ChatCards, ChatLatest, ChatMsg, ChatPublicStatus, ChatReply, ChatStaffHistory, ChatThread } from "@/lib/types";
 import { useLanguage } from "@/lib/i18n";
@@ -13,12 +14,28 @@ type Saved = { id: string; secret: string | null };
 type Tab = "ai" | "staff";
 const savedKey = (slug: string) => `ecom.chat.${slug}`;
 const staffKey = (slug: string) => `ecom.chat.${slug}.staff`;
-const seenKey = (slug: string) => `ecom.chat.${slug}.staff-seen`;
-const load = (slug: string): Saved | null => {
-  try { const r = window.localStorage.getItem(savedKey(slug)); return r ? (JSON.parse(r) as Saved) : null; } catch { return null; }
+/** The "a team reply was not looked at yet" marker belongs to one person: a guest keeps the plain key, a signed-in shopper has their own. */
+const seenKey = (slug: string, who: string) => (who === GUEST ? `ecom.chat.${slug}.staff-seen` : `ecom.chat.${slug}.staff-seen.${who}`);
+/**
+ * The assistant conversation this browser has open, tagged with whoever started it ("guest" or the shopper's id). A conversation is only ever
+ * offered to the person who started it: one left behind by somebody else, or by an older version that did not tag it, is forgotten here
+ * (the server refuses it anyway).
+ */
+const load = (slug: string, who: string): Saved | null => {
+  try {
+    const raw = window.localStorage.getItem(savedKey(slug));
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Partial<Saved> & { owner?: string };
+    if (v.owner === who && typeof v.id === "string") return { id: v.id, secret: v.secret ?? null };
+    window.localStorage.removeItem(savedKey(slug));
+  } catch { /* unreadable: treated as nothing saved */ }
+  return null;
 };
-const store = (slug: string, v: Saved | null) => {
-  try { if (v) window.localStorage.setItem(savedKey(slug), JSON.stringify(v)); else window.localStorage.removeItem(savedKey(slug)); } catch { /* optional */ }
+const remember = (slug: string, who: string, v: Saved) => {
+  try { window.localStorage.setItem(savedKey(slug), JSON.stringify({ id: v.id, secret: v.secret, owner: who })); } catch { /* optional */ }
+};
+const forget = (slug: string) => {
+  try { window.localStorage.removeItem(savedKey(slug)); } catch { /* optional */ }
 };
 /** A guest cannot be recognised by the server, so the conversations they had with the team are remembered in this browser (the newest few). */
 const loadGuestStaff = (slug: string): Saved[] => {
@@ -27,8 +44,12 @@ const loadGuestStaff = (slug: string): Saved[] => {
 const storeGuestStaff = (slug: string, list: Saved[]) => {
   try { window.localStorage.setItem(staffKey(slug), JSON.stringify(list.slice(-5))); } catch { /* optional */ }
 };
-const readSeen = (slug: string): string | null => { try { return window.localStorage.getItem(seenKey(slug)); } catch { return null; } };
-const writeSeen = (slug: string, v: string) => { try { window.localStorage.setItem(seenKey(slug), v); } catch { /* optional */ } };
+/** Once somebody signs in, what the guest wrote to the team in this browser is dropped: it stays apart from the account. */
+const forgetGuestStaff = (slug: string) => {
+  try { window.localStorage.removeItem(staffKey(slug)); } catch { /* optional */ }
+};
+const readSeen = (slug: string, who: string): string | null => { try { return window.localStorage.getItem(seenKey(slug, who)); } catch { return null; } };
+const writeSeen = (slug: string, who: string, v: string) => { try { window.localStorage.setItem(seenKey(slug, who), v); } catch { /* optional */ } };
 const isOpenWithTeam = (status: string) => status === "needsHuman" || status === "human";
 /** The assistant's own name usually says it is an AI ("MOSA AI"); the extra badge is only for names that do not. */
 const nameSaysAi = (name: string) => /\bAI\b/i.test(name);
@@ -115,26 +136,57 @@ export function ChatWidget({ slug }: { slug: string }) {
   const bottom = useRef<HTMLDivElement>(null);
   // The assistant's latest open conversation is looked up once per page load (and never right after "New chat", which means a fresh start).
   const restoreTried = useRef(false);
+  // Who is using the window: the signed-in shopper (their id) or "guest" (null until the first look at the browser). The window shows the chat of one
+  // person at a time; see the effect below.
+  const [who, setWho] = useState<string | null>(null);
+  const viewRef = useRef<string | null>(null);
 
   const signedIn = Boolean(getTokens(scope));
   const headers = useCallback((s: Saved | null) => (s?.secret ? { "X-Chat-Secret": s.secret } : undefined), []);
 
   useEffect(() => {
     pub<ChatPublicStatus>(`/store/${slug}/chat/status`).then(setStatus).catch(() => setStatus(null));
-    setSaved(load(slug));
-    setSeen(readSeen(slug));
   }, [slug]);
+
+  // Follow who is signed in, here and in other browser tabs: signing in, signing out, another account, an expired session.
+  useEffect(() => {
+    const check = () => setWho(chatIdentity(scope));
+    check();
+    window.addEventListener("ecom-session", check);
+    window.addEventListener("storage", check);
+    return () => { window.removeEventListener("ecom-session", check); window.removeEventListener("storage", check); };
+  }, [scope]);
+
+  // The window belongs to one person at a time. When that person changes (sign-in, sign-out, another account), or the store does, everything the
+  // previous one had in it is dropped: the conversation, the Staff tab, the unread dot. What a guest typed never moves into an account, and an account's
+  // chat is never shown to a guest; a signed-in shopper gets their own latest conversation back from the server.
+  useEffect(() => {
+    if (who === null) return;
+    const view = `${slug}|${who}`;
+    const before = viewRef.current;
+    viewRef.current = view;
+    if (before !== null && before !== view) {
+      restoreTried.current = false;
+      setMsgs([]); setConvStatus("ai"); setHandedOver(false); setStaffConvs([]); setText(""); setError(null); setBusy(false);
+      setTab("ai");
+    }
+    setSaved(load(slug, who));                     // a conversation saved by somebody else is removed from this browser, not offered
+    if (who !== GUEST) forgetGuestStaff(slug);     // what a guest wrote to the team stays out of the account
+    setSeen(readSeen(slug, who));
+  }, [who, slug, setTab]);
 
   /** Reads the Staff tab from the server: a signed-in customer's history, or the conversations this browser started as a guest. */
   const loadStaff = useCallback(async () => {
+    const me = chatIdentity(scope);
     try {
-      if (getTokens(scope)) {
+      if (me !== GUEST) {
         const h = await api<ChatStaffHistory>(scope, `/store/${slug}/chat/staff`);
-        setStaffConvs(h.conversations);
+        if (chatIdentity(scope) === me) setStaffConvs(h.conversations);   // not when somebody else is using the window by now
         return;
       }
       const mine = loadGuestStaff(slug);
       const got = await Promise.all(mine.map((g) => api<ChatThread>(scope, `/store/${slug}/chat/${g.id}`, { headers: headers(g) }).then((th) => ({ g, th })).catch(() => ({ g, th: null }))));
+      if (chatIdentity(scope) !== me) return;
       const kept = got.filter((x) => x.th !== null);
       if (kept.length !== mine.length) storeGuestStaff(slug, kept.map((x) => x.g));
       setStaffConvs(kept.map((x) => x.th as ChatThread).sort((a, b) => (a.messages[0]?.createdAt ?? "").localeCompare(b.messages[0]?.createdAt ?? "")));
@@ -144,22 +196,25 @@ export function ChatWidget({ slug }: { slug: string }) {
   /** The conversation now belongs to the team: it moves to the Staff tab and the assistant tab starts clean. */
   const handOver = useCallback((conversationId: string, secret: string | null) => {
     restoreTried.current = true;
-    store(slug, null); setSaved(null); setMsgs([]); setConvStatus("ai");
-    if (!getTokens(scope)) storeGuestStaff(slug, [...loadGuestStaff(slug).filter((g) => g.id !== conversationId), { id: conversationId, secret }]);
+    forget(slug); setSaved(null); setMsgs([]); setConvStatus("ai");
+    if (chatIdentity(scope) === GUEST) storeGuestStaff(slug, [...loadGuestStaff(slug).filter((g) => g.id !== conversationId), { id: conversationId, secret }]);
     setHandedOver(true);
     setTab("staff");
     void loadStaff();
   }, [scope, slug, loadStaff, setTab]);
 
   const refresh = useCallback(async (s: Saved) => {
+    const me = chatIdentity(scope);
     try {
       const th = await api<ChatThread>(scope, `/store/${slug}/chat/${s.id}`, { headers: headers(s) });
+      if (chatIdentity(scope) !== me) return;   // somebody else is using the window by now: this answer is not theirs
       // The team took it over (or it was handed on) since the customer was last here: it belongs in the Staff tab.
       if (isOpenWithTeam(th.status)) { handOver(s.id, s.secret); return; }
       setMsgs(th.messages);
       setConvStatus(th.status);
     } catch {
-      store(slug, null); // the conversation no longer exists for us: start fresh next time
+      if (chatIdentity(scope) !== me) return;
+      forget(slug); // the conversation no longer exists for us: start fresh next time
       setSaved(null); setMsgs([]);
     }
   }, [scope, slug, headers, handOver]);
@@ -167,18 +222,18 @@ export function ChatWidget({ slug }: { slug: string }) {
   useEffect(() => { if (open && saved) void refresh(saved); }, [open, saved, refresh]);
   // Nothing saved in this browser but the customer is signed in: pick up their latest open conversation with the assistant (kept on the server).
   useEffect(() => {
-    if (!open || saved || restoreTried.current || !getTokens(scope)) return;
+    if (!open || saved || restoreTried.current || who === null || who === GUEST) return;
     restoreTried.current = true;
     api<ChatLatest>(scope, `/store/${slug}/chat/latest`).then((r) => {
-      if (!r.thread) return;
+      if (!r.thread || chatIdentity(scope) !== who) return;
       const next: Saved = { id: r.thread.conversationId, secret: null };
-      store(slug, next); setSaved(next); setMsgs(r.thread.messages); setConvStatus(r.thread.status);
+      remember(slug, who, next); setSaved(next); setMsgs(r.thread.messages); setConvStatus(r.thread.status);
     }).catch(() => undefined);
-  }, [open, saved, scope, slug]);
+  }, [open, saved, scope, slug, who]);
 
   // Know early whether the team wrote back (also while the window is closed), and refresh the Staff tab whenever the window opens.
   const enabled = status !== null;
-  useEffect(() => { if (enabled && (signedIn || loadGuestStaff(slug).length > 0)) void loadStaff(); }, [enabled, signedIn, slug, loadStaff]);
+  useEffect(() => { if (enabled && (signedIn || loadGuestStaff(slug).length > 0)) void loadStaff(); }, [enabled, signedIn, who, slug, loadStaff]);
   useEffect(() => { if (open && enabled) void loadStaff(); }, [open, enabled, loadStaff]);
   // While the team is expected to answer, look for replies: every 6 seconds in the open window, every 20 seconds behind the button.
   const teamOpen = staffConvs.length > 0 && isOpenWithTeam(staffConvs[staffConvs.length - 1].status);
@@ -193,7 +248,7 @@ export function ChatWidget({ slug }: { slug: string }) {
   for (const c of staffConvs) for (const m of c.messages) if (m.role === "staff" && (lastStaffAt === null || m.createdAt > lastStaffAt)) lastStaffAt = m.createdAt;
   const viewingStaff = open && tab === "staff";
   const unread = lastStaffAt !== null && (seen === null || lastStaffAt > seen) && !viewingStaff;
-  useEffect(() => { if (viewingStaff && lastStaffAt && lastStaffAt !== seen) { setSeen(lastStaffAt); writeSeen(slug, lastStaffAt); } }, [viewingStaff, lastStaffAt, seen, slug]);
+  useEffect(() => { if (viewingStaff && lastStaffAt && lastStaffAt !== seen && who !== null) { setSeen(lastStaffAt); writeSeen(slug, who, lastStaffAt); } }, [viewingStaff, lastStaffAt, seen, slug, who]);
 
   // Follow the newest message; an empty tab (welcome box, hand-over note) is read from its top.
   const scrollBox = useRef<HTMLDivElement>(null);
@@ -214,26 +269,41 @@ export function ChatWidget({ slug }: { slug: string }) {
   async function send(preset?: string) {
     const message = (preset ?? text).trim();
     if (!message || busy) return;
+    const me = chatIdentity(scope);   // who is writing: an answer that arrives after somebody else took over the window is ignored
     setBusy(true); setError(null); if (preset === undefined) setText("");
     const tmp: ChatMsg = { id: `tmp-${Date.now()}`, role: "customer", text: message, createdAt: new Date().toISOString() };
     if (tab === "ai") {
       setHandedOver(false);
       setMsgs((m) => [...m, tmp]);
+      const post = (s: Saved | null) => api<ChatReply>(scope, `/store/${slug}/chat`, {
+        method: "POST", body: { ...(s ? { conversationId: s.id } : {}), message }, headers: headers(s),
+      });
       try {
-        const r = await api<ChatReply>(scope, `/store/${slug}/chat`, {
-          method: "POST", body: { ...(saved ? { conversationId: saved.id } : {}), message }, headers: headers(saved),
-        });
-        const secret = r.secret ?? saved?.secret ?? null;
+        let current = saved;
+        let r: ChatReply;
+        try {
+          r = await post(current);
+        } catch (e) {
+          // The saved conversation is not available to this person (it was somebody else's, or it is gone): carry on in a new one with the same message.
+          if (!current || !(e instanceof ApiError) || e.status !== 404) throw e;
+          if (chatIdentity(scope) !== me) return;
+          current = null;
+          forget(slug); setSaved(null); setMsgs([tmp]); setConvStatus("ai");
+          r = await post(null);
+        }
+        if (chatIdentity(scope) !== me) return;
+        // A guest's conversation opens with its secret; an account's opens by the account, so no secret is kept for it.
+        const secret = me === GUEST ? (r.secret ?? current?.secret ?? null) : null;
         if (r.status !== "ai") handOver(r.conversationId, secret);   // the assistant asked the team in (or the daily limit was reached)
         else {
           const next: Saved = { id: r.conversationId, secret };
-          store(slug, next); setSaved(next); setConvStatus(r.status);
+          remember(slug, me, next); setSaved(next); setConvStatus(r.status);
           if (r.reply) setMsgs((m) => [...m, { id: `a-${Date.now()}`, role: "assistant", text: r.reply!, createdAt: new Date().toISOString() }]);
         }
         // The assistant can empty the cart or place an order: let the header's cart badge catch up.
         window.dispatchEvent(new Event("ecom-cart"));
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not send the message");
+        if (chatIdentity(scope) === me) setError(e instanceof Error ? e.message : "Could not send the message");
       } finally {
         setBusy(false);
       }
@@ -250,9 +320,9 @@ export function ChatWidget({ slug }: { slug: string }) {
       const r = await api<ChatReply>(scope, `/store/${slug}/chat`, {
         method: "POST", body: { ...(target ? { conversationId: target.conversationId } : {}), message, toStaff: true }, headers: headers(guest),
       });
-      if (!getTokens(scope)) storeGuestStaff(slug, [...loadGuestStaff(slug).filter((g) => g.id !== r.conversationId), { id: r.conversationId, secret: r.secret ?? guest?.secret ?? null }]);
+      if (me === GUEST && chatIdentity(scope) === GUEST) storeGuestStaff(slug, [...loadGuestStaff(slug).filter((g) => g.id !== r.conversationId), { id: r.conversationId, secret: r.secret ?? guest?.secret ?? null }]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send the message");
+      if (chatIdentity(scope) === me) setError(e instanceof Error ? e.message : "Could not send the message");
     } finally {
       await loadStaff();   // replaces the temporary message with what the server stored
       setBusy(false);
@@ -260,7 +330,7 @@ export function ChatWidget({ slug }: { slug: string }) {
   }
 
   function newAiChat() {
-    restoreTried.current = true; store(slug, null); setSaved(null); setMsgs([]); setConvStatus("ai"); setHandedOver(false); setError(null);
+    restoreTried.current = true; forget(slug); setSaved(null); setMsgs([]); setConvStatus("ai"); setHandedOver(false); setError(null);
   }
 
   if (!status) return null;
@@ -346,7 +416,7 @@ export function ChatWidget({ slug }: { slug: string }) {
                 {lastConv && isOpenWithTeam(lastConv.status) && <p className="muted small" style={{ margin: 0 }}>{t("A team member will reply here. Keep this window open or come back later.")}</p>}
                 {lastConv?.status === "ai" && <p className="muted small" style={{ margin: 0 }}>{t("The staff handed this chat back to the assistant. Write here to ask them again.")}</p>}
                 {lastConv?.status === "closed" && <p className="muted small" style={{ margin: 0 }}>{t("The staff closed this chat. Write a new message to open another one.")}</p>}
-                {!signedIn && staffConvs.length > 0 && <p className="muted small" style={{ margin: 0 }}>{t("Sign in to keep this history on every device.")}</p>}
+                {!signedIn && staffConvs.length > 0 && <p className="muted small" style={{ margin: 0 }}>{t("Sign in to keep your chats with the staff on every device. This guest chat stays separate from your account.")}</p>}
               </>
             )}
             {busy && tab === "ai" && <div className="muted small">{t("Typing…")}</div>}

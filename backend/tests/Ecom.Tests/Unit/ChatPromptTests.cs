@@ -159,5 +159,8 @@ public class ChatPromptTests
         var guest = ChatService.BuildSystemPrompt("Mai", "Demo Shop", null, signedIn: false);
         Assert.Contains("cannot look up orders or points, place an order or file a complaint", guest);
         Assert.DoesNotContain("place a cash-on-delivery order", guest);
+        // A guest is never shown account data, even if the history seemed to hold some.
+        Assert.Contains("Never present order details, points or any other account information to a guest", guest);
+        Assert.DoesNotContain("Never present order details", signedIn);
     }
 }

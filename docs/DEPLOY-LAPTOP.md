@@ -3,11 +3,13 @@
 This is the setup used for the thesis defense. The Docker + Caddy deployment in `DEPLOY.md` remains the reference for a real server
 (it needs a domain, public TLS and an external SQL Server, none of which a laptop demo has).
 
+A step-by-step guide that starts from a Windows PC with nothing installed (Vietnamese): [HUONG-DAN-CHAY-LAI-DEMO.md](HUONG-DAN-CHAY-LAI-DEMO.md). This page is the short reference.
+
 ## What runs where
 ```
 Browser ──> http://localhost:3000  (Next.js production server)
                  └─ /proxy-api/* ──> http://127.0.0.1:3001  (ASP.NET Core API, Production mode)
-                                          └─ SQL Server Express (existing instance), login app_user
+                                          └─ SQL Server Express (existing instance), login APP_DB_USER (default mosa_app)
 ```
 - The browser only talks to port 3000, so there is no CORS and only one port to open for a phone on the same Wi-Fi (`-Lan`).
 - The API listens on 127.0.0.1 only and runs as the least-privilege SQL login, so Row-Level Security and the append-only
@@ -16,7 +18,7 @@ Browser ──> http://localhost:3000  (Next.js production server)
 - Production mode refuses to start with development secrets, so a missing secret is caught before the defense, not during it.
 
 ## One-time preparation
-1. SQL Server must accept SQL logins: SSMS > server Properties > Security > *SQL Server and Windows Authentication mode*, then restart the SQL Server service.
+1. SQL Server must accept SQL logins: SSMS > server Properties > Security > *SQL Server and Windows Authentication mode*, then restart the SQL Server service. Without SSMS, the one-command way is in section 2.4 of the guide above. If SQL Server is not installed yet, section 2.4 also shows how to install SQL Server 2022 Express.
 2. Copy `deploy/laptop/demo.env.example` to `deploy/laptop/demo.env` and fill it in (database name, app password, AI key or leave it empty to inherit `Ai__ApiKey`).
    Give the app login (`APP_DB_USER`) a name that does not exist on the server yet: setup creates a missing login but never changes the password of an existing one, and `start-demo.ps1` stops with a clear message if the login cannot sign in.
 3. Close the old dev windows (`dotnet run`, `npm run dev`).
@@ -24,7 +26,7 @@ Browser ──> http://localhost:3000  (Next.js production server)
    ```
    powershell -ExecutionPolicy Bypass -File .\deploy\laptop\start-demo.ps1 -Build -Setup
    ```
-   `-Build` publishes the API and builds the web app; `-Setup` is idempotent (checks the schema, applies Row-Level Security, creates `app_user`, seeds reference data).
+   `-Build` publishes the API and builds the web app; `-Setup` is idempotent (checks the schema, applies Row-Level Security, creates the app login named by `APP_DB_USER`, seeds reference data).
 
 ## Every day
 ```
@@ -32,12 +34,12 @@ Browser ──> http://localhost:3000  (Next.js production server)
 .\deploy\laptop\stop-demo.ps1
 .\deploy\laptop\start-demo.ps1 -Lan     # phone on the same Wi-Fi (prints the address)
 ```
-After applying a patch: run `start-demo.ps1 -Build` (the API needs no `-Setup` unless the patch says the database changed).
+After applying a patch or running `git pull`: run `start-demo.ps1 -Build` (the API needs no `-Setup` unless the patch says the database changed).
 
 ## Emails
-Without `MAIL_HOST` the verification and order-status emails are printed in the API window (`DevMailer`). For a nicer inbox on stage install
-[smtp4dev](https://github.com/rnwood/smtp4dev) (`dotnet tool install -g Rnwood.Smtp4dev`, run `smtp4dev --smtpport=2525`), set `MAIL_HOST=localhost` in `demo.env`,
-and open `http://localhost:5000`. It works offline.
+Without `MAIL_HOST` no e-mail is sent: this script runs the API in Production mode, where `DevMailer` only logs a warning and never prints the message, so sign-up and password-reset links are not available. Install
+[smtp4dev](https://github.com/rnwood/smtp4dev) (`winget install --id Rnwood.Smtp4dev -e`, then run `smtp4dev --smtpport=2525` in a new PowerShell window), set `MAIL_HOST=localhost` in `demo.env`,
+and open `http://localhost:5000` to read the messages. It works offline.
 
 ## Golden snapshot (reset the data in 30 seconds)
 ```

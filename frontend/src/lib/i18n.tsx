@@ -376,7 +376,7 @@ const VI: Dictionary = {
   "closed": "đã đóng",
   "The staff handed this chat back to the assistant. Write here to ask them again.": "Nhân viên đã chuyển cuộc trò chuyện này về cho trợ lý. Hãy nhắn tại đây nếu bạn muốn hỏi lại nhân viên.",
   "The staff closed this chat. Write a new message to open another one.": "Nhân viên đã đóng cuộc trò chuyện này. Nhắn tin mới để mở cuộc trò chuyện khác.",
-  "Sign in to keep this history on every device.": "Đăng nhập để giữ lịch sử này trên mọi thiết bị.",
+  "Sign in to keep your chats with the staff on every device. This guest chat stays separate from your account.": "Đăng nhập để giữ các cuộc trò chuyện với nhân viên trên mọi thiết bị. Cuộc trò chuyện của khách này sẽ tách riêng, không chuyển vào tài khoản của bạn.",
   "Write to the staff": "Nhắn cho nhân viên",
   "Customer asked to talk to staff": "Khách muốn nói chuyện với nhân viên",
   "Customer wrote to staff again": "Khách nhắn lại cho nhân viên",

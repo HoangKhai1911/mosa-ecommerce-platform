@@ -172,12 +172,12 @@ Storefront (public; a valid customer token is optional and unlocks order and poi
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/store/{slug}/chat/status` | `enabled`, `assistantName`, `allowAnonymous` (the UI hides the button when disabled) |
-| POST | `/api/store/{slug}/chat` | Body `{ conversationId?, message, toStaff? }`. First call returns `conversationId` and a one-time `secret`. With `toStaff: true` (the chat window's Staff tab) the message goes to the team and the assistant stays out of it: a new conversation starts as `needsHuman` with reason "Customer asked to talk to staff", a handed-back one goes to the team again, a closed one answers 409. Rate limited (30/min per IP) |
+| POST | `/api/store/{slug}/chat` | Body `{ conversationId?, message, toStaff? }`. First call returns `conversationId` and a one-time `secret` (the secret only matters for a guest; see the note below the table). With `toStaff: true` (the chat window's Staff tab) the message goes to the team and the assistant stays out of it: a new conversation starts as `needsHuman` with reason "Customer asked to talk to staff", a handed-back one goes to the team again, a closed one answers 409. Rate limited (30/min per IP) |
 | GET | `/api/store/{slug}/chat/latest` | Signed-in shopper: their latest open conversation **with the assistant** (status `ai`, never handed to the team, within 7 days), or `{ thread: null }`; the assistant tab reopens it on any device |
 | GET | `/api/store/{slug}/chat/staff` | Signed-in shopper: their latest 8 conversations in which the team took part or was asked to (any status), oldest first, each with its messages: the Staff tab. Guests get an empty list and reopen their conversations by id and secret |
 | GET | `/api/store/{slug}/chat/{id}` | Poll for staff replies |
 
-Guests must send the secret in header `X-Chat-Secret` (only its SHA-256 hash is stored). Signed-in customers are matched by account.
+A conversation belongs to one identity, and only that identity can read or continue it. One a guest started opens only with its secret, sent in header `X-Chat-Secret` (only its SHA-256 hash is stored), and only while no customer is signed in. One a signed-in customer started opens only for that same account: the secret does not open it, so a browser that has signed out, or another account, gets `404` (the same answer as for an unknown id). A customer who signs in therefore starts a new conversation, and what was typed as a guest never joins the account's chats; the chat window forgets the guest's conversation when someone signs in or out.
 
 Staff:
 

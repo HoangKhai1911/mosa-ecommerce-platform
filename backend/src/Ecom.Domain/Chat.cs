@@ -19,9 +19,9 @@ public class ChatConversation
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid TenantId { get; set; }
-    /// <summary>Set when a signed-in shopper started it; that shopper can always read it.</summary>
+    /// <summary>Set when a signed-in shopper started it: only that shopper can open it (the secret does not open it). Null for a guest's conversation.</summary>
     public Guid? CustomerAccountId { get; set; }
-    /// <summary>SHA-256 (hex) of the secret handed to the browser that started the conversation.</summary>
+    /// <summary>SHA-256 (hex) of the secret handed to the browser that started the conversation. It opens a guest's conversation, and only while nobody is signed in.</summary>
     public string SecretHash { get; set; } = "";
     public ConversationStatus Status { get; set; } = ConversationStatus.Ai;
     public string? HandoffReason { get; set; }
